@@ -1,44 +1,65 @@
+
+// ----------------------------------------------------------------------------
+// Header and copyrights
+// ----------------------------------------------------------------------------
+//
+// This module takes in and outputs an asynchronous reset.
+// The output reset will be asserted asynchronously (as soon as the input reset
+// is asserted) and deasserted synchronous to the input clk_in after a delay.
+// The delay is specified at elaboration and in seconds. The 'delayed' output
+// reset is useful for blocks such as processors with deep pipelines that need
+// stable clocks to properly come out of reset.
+
 module reset_delay #(
-    parameter integer INPUT_CLOCK_FREQ = 125000000, // Default input clock frequency (100MHz)
-    parameter integer OUTPUT_CLOCK_FREQ = 10,        // Default output clock frequency (1Hz)
-    parameter integer DELAY = 1        // Default output clock frequency (1Hz)
-)(
-    input wire clk_in,   // Input clock signal
-    input wire reset,    // Reset signal
-    output reg reset_out   // Output clock signal
+    parameter integer RESET_POLARITY = 1,           // 1 - active high reset, 0 - active low reset
+    parameter integer CLK_IN_FREQ_HZ = 100_000_000, // Input clock frequency in Hz
+    parameter real    DELAY_SEC      = 0.10         // Delay in seconds
+) (
+    input wire clk_in,      // Input clock signal
+    input wire reset,       // Reset signal
+    output reg reset_out    // Output clock signal
 );
 
-wire clk_out;
+    function integer max(integer lhs, rhs);
+        max = lhs > rhs ? lhs : rhs;
+    endfunction
 
-clock_spacer #(
-    .INPUT_CLOCK_FREQ(INPUT_CLOCK_FREQ), // Default input clock frequency (100MHz)
-    .OUTPUT_CLOCK_FREQ(OUTPUT_CLOCK_FREQ)        // Default output clock frequency (1Hz)
-)clock_spacer0(
-    .clk_in(clk_in),   // Input clock signal
-    .reset(reset),    // Reset signal
-    .clk_out(clk_out)   // Output clock signal
-);
+    localparam integer COUNTER_MAX   = integer'(DELAY_SEC * CLK_IN_FREQ_HZ);
+    localparam integer COUNTER_WIDTH = max($clog2(COUNTER_MAX), 1);
 
+    // synopsys translate_off
+    initial assert(RESET_POLARITY == 0 || RESET_POLARITY == 1);
+    initial assert(COUNTER_MAX >= 0);
+    // synopsys translate_on
 
-    // Calculate the divider value based on the input and output clock frequencies
-    localparam integer DIVIDER = DELAY * OUTPUT_CLOCK_FREQ;
-
-    reg [$clog2(DIVIDER)-1:0] counter; // Counter size based on the divider value
-
-    // Determine reset condition based on the RESET_ACTIVE_HIGH parameter
-    // Counter logic
-    always @(posedge clk_out) begin
-        if (reset) begin
-            counter <= 0;
-            reset_out <= 1;
-        end else begin
-            reset_out <= 1;
-            if (counter == DIVIDER - 1) begin
-                reset_out <= 0; // Toggle the output clock
-            end else begin
+    reg [COUNTER_WIDTH-1:0] counter;
+    
+    // Different logic depending on RESET_POLARITY. Active high?
+    generate if (RESET_POLARITY == 1)
+        always @(posedge clk_in or posedge reset) begin
+            if (reset == 1'b1) begin
+                counter <= 0;
+                reset_out <= 1'b1;
+            end else if (counter == ($bits(counter))'(COUNTER_MAX)) begin
+                reset_out <= 1'b0;
+            end else if (reset_out == 1'b1) begin
                 counter <= counter + 1;
             end
         end
-    end
+    endgenerate
+
+    // Different logic depending on RESET_POLARITY. Active low?
+    generate if (RESET_POLARITY == 0)
+        always @(posedge clk_in or negedge reset) begin
+            if (reset == 1'b0) begin
+                counter <= 0;
+                reset_out <= 1'b0;
+            end else if (counter == ($bits(counter))'(COUNTER_MAX)) begin
+                reset_out <= 1'b0;
+            end else if (reset_out == 1'b0) begin
+                counter <= counter + 1;
+            end
+        end
+    endgenerate
 
 endmodule
